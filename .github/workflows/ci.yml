@@ -1,12 +1,12 @@
 name: CI
 
-# main follows the Hyprland release named in .hyprland-version. Pull requests
-# into main, and a nightly run of main, build and test against the Hyprland
-# release Arch ships.
+# Pull requests into main or into a hyprland-X.Y stable branch, and a nightly
+# run of main, build and test against the Hyprland release Arch ships.
 on:
   pull_request:
     branches:
       - main
+      - "hyprland-*"
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:

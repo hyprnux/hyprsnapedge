@@ -1,7 +1,9 @@
 name: Check Hyprland Updates
 
-# A new Hyprland release opens a compatibility PR on main, which follows the
-# release named in .hyprland-version (merging it releases a build against it).
+# A new point release of a line that has its hyprland-X.Y branch opens a
+# compatibility PR on that branch. A new minor release opens an issue to cut the
+# next hyprland-X.Y branch from main. This workflow never pushes to a branch of
+# the repository: the maintainer merges the PR and cuts the branch.
 on:
   schedule:
     # Run daily at 06:00 UTC
@@ -20,7 +22,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
       - name: Check latest Hyprland release
@@ -38,9 +39,23 @@ jobs:
             exit 0
           fi
 
-          echo "Latest Hyprland version: ${LATEST_VERSION}"
-          echo "new_version=${LATEST_VERSION}" >> "$GITHUB_OUTPUT"
+          LINE="${LATEST_VERSION%.*}"
+          BRANCH="hyprland-${LINE}"
+          echo "Latest Hyprland version: ${LATEST_VERSION} (branch ${BRANCH})"
 
+          echo "new_version=${LATEST_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "line=${LINE}" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+
+          if ! git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            echo "No ${BRANCH} branch yet"
+            echo "action=new-line" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The edit stays in the working tree: the pull request action turns
+          # it into the pull request's own branch.
+          git checkout "$BRANCH"
           CURRENT_VERSION=$(tr -d '[:space:]' < .hyprland-version)
           echo "current_version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
 
@@ -53,7 +68,7 @@ jobs:
           fi
 
       - name: Create the dependencies label
-        if: steps.check.outputs.action == 'bump'
+        if: steps.check.outputs.action == 'bump' || steps.check.outputs.action == 'new-line'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh label create dependencies --repo "$GITHUB_REPOSITORY" --color 0366d6 --description "Dependency updates" --force
@@ -62,9 +77,8 @@ jobs:
         if: steps.check.outputs.action == 'bump'
         uses: peter-evans/create-pull-request@v7
         with:
-          # With GITHUB_TOKEN the pull request would start no CI run.
-          token: ${{ secrets.FORWARD_MERGE_TOKEN || secrets.GITHUB_TOKEN }}
-          base: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+          base: ${{ steps.check.outputs.branch }}
           commit-message: "build: update hyprland compatibility to v${{ steps.check.outputs.new_version }}"
           title: "build: update hyprland compatibility to v${{ steps.check.outputs.new_version }}"
           body: |
@@ -76,9 +90,35 @@ jobs:
             | New version | `${{ steps.check.outputs.new_version }}` |
             | Release | [v${{ steps.check.outputs.new_version }}](https://github.com/hyprwm/Hyprland/releases/tag/v${{ steps.check.outputs.new_version }}) |
 
-            Merging this PR into `main` will trigger a new release built against the updated Hyprland headers, and pin it for hyprpm.
+            Merge it into `${{ steps.check.outputs.branch }}` once Arch ships Hyprland v${{ steps.check.outputs.new_version }} and the CI build passes. A release of that line is then made by tagging the branch.
 
-            > [!IMPORTANT]
-            > Merge it once Arch ships Hyprland v${{ steps.check.outputs.new_version }}: the release builds against Arch's package and refuses any other version.
+            > [!NOTE]
+            > A pull request opened by a workflow starts no CI run: close and reopen it to run the build.
           branch: chore/hyprland-update-${{ steps.check.outputs.new_version }}
           labels: dependencies
+
+      - name: Ask for the next stable branch
+        if: steps.check.outputs.action == 'new-line'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check.outputs.new_version }}
+          LINE: ${{ steps.check.outputs.line }}
+          BRANCH: ${{ steps.check.outputs.branch }}
+        run: |
+          TITLE="Hyprland ${VERSION} released: cut ${BRANCH} from main"
+
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${TITLE}\" in:title" --json number --jq 'length')
+          if [[ "$OPEN" != "0" ]]; then
+            echo "Issue already open"
+            exit 0
+          fi
+
+          gh issue create --repo "$GITHUB_REPOSITORY" --label dependencies --title "$TITLE" --body "$(cat <<EOF
+          Hyprland [v${VERSION}](https://github.com/hyprwm/Hyprland/releases/tag/v${VERSION}) is out and \`${BRANCH}\` does not exist yet.
+
+          1. Pick the \`main\` commit that builds against Hyprland ${VERSION}.
+          2. Create \`${BRANCH}\` from it, with \`.hyprland-version\` set to \`${VERSION}\`.
+          3. Release it by tagging a commit of \`${BRANCH}\` (see docs/DEVELOPMENT.md); the release workflow builds and publishes it.
+          4. From then on, a fix for that line goes through a pull request into \`${BRANCH}\`; the previous line is frozen.
+          EOF
+          )"

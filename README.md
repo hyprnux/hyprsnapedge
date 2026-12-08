@@ -2,6 +2,8 @@
 
 A [Hyprland](https://hyprland.org/) plugin that tells you which screen-edge zone a dragged window is over, while it is dragged.
 
+<!-- A screenshot or a GIF of a window dragged to an edge, with the preview on screen, goes here. -->
+
 While a floating window is moved with the pointer, hyprsnapedge follows the pointer along the edges of its monitor. When the pointer enters a band along an edge or a corner, the plugin names the zone (`left`, `right`, `top`, `tl`, `tr`, `bl`, `br`) and your Lua config answers with the rectangle the window would take. The plugin then announces that rectangle on Hyprland's event socket, so a shell or a panel can draw a preview of it before the button is released.
 
 The plugin decides nothing about geometry. It knows only the bands along the edges; every rectangle comes from your Lua config, which knows the usable area of the monitor (bars, docks, gaps) at that moment. It moves no window: snapping on release is up to your config.
@@ -19,28 +21,31 @@ hyprpm add https://github.com/hyprnux/hyprsnapedge
 hyprpm enable hyprsnapedge
 ```
 
-hyprpm installs the release of the plugin made for your Hyprland when it has one, and builds `main` otherwise.
+hyprpm installs the release of the plugin made for your Hyprland when it has one, and builds the development branch otherwise.
 
-### Manual build
+### Hyprnux package
+
+On Hyprnux, or on any Arch system that has the Hyprnux repository, the `hyprsnapedge` package is rebuilt with every Hyprland update:
 
 ```bash
-git clone https://github.com/hyprnux/hyprsnapedge && cd hyprsnapedge
-make
-make check   # optional, needs no Hyprland
-hyprctl plugin load $(pwd)/build/hyprsnapedge.so
+sudo pacman -S hyprsnapedge
 ```
 
-Or persist it in your config:
+The plugin is installed at `/usr/lib/hyprsnapedge/hyprsnapedge.so`. Hyprnux loads it by itself; elsewhere, load it from your config:
 
 ```lua
-hl.plugin.load("/path/to/hyprsnapedge.so")
+hl.plugin.load("/usr/lib/hyprsnapedge/hyprsnapedge.so")
 ```
 
-Build requirements: `g++` with C++23, `make`, `pkg-config`, and the Hyprland development files (`hyprland`, `pixman`, `libdrm`), plus Lua's headers (`lua`).
+### Pre-built release
 
-## Interface
+Grab `hyprsnapedge.so` from [Releases](https://github.com/hyprnux/hyprsnapedge/releases/latest). Each release was built for one Hyprland release; its notes say which. Load it with `hyprctl plugin load /path/to/hyprsnapedge.so`, or from your config with `hl.plugin.load("/path/to/hyprsnapedge.so")`.
 
-A Lua event, two Lua functions and an event on socket2:
+To build it yourself, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Usage
+
+The plugin names a zone; your Lua config decides what to do with it. A Lua event, two Lua functions and an event on socket2:
 
 ```
 Lua event  hyprsnapedge.zone(window, monitor, name)   the pointer's zone or monitor changed
@@ -52,11 +57,15 @@ socket2    hyprsnapedge>>preview,MONITOR,X,Y,W,H   X and Y relative to that moni
 socket2    hyprsnapedge>>off                       also sent when the plugin unloads
 ```
 
-`name` is one of `left right top tl tr bl br none`, a closed set: `top` is the maximized window, `tl tr bl br` are the corners and `none` is anywhere else, including the bottom edge away from the corners (a dock sits there). The defaults are a 16 pixel band along the edges and 96 pixel corners; `configure` changes them.
+### Zones
 
-A drag opens at the first pointer movement after the previous one ended, once Hyprland's drag threshold is reached, and only for a floating window that is being moved. A resize, or a tiled window, opens no drag, and the plugin says nothing about it.
+`name` is one of `left right top tl tr bl br none`, a closed set: `top` is the maximized window, `tl tr bl br` are the corners and `none` is anywhere else, including the bottom edge away from the corners (a dock sits there). Only a floating window that is being moved gets a zone; a resize or a tiled window gets none.
 
-`preview` is accepted only while a drag is open and the pointer is in a zone, and only for the monitor the pointer is on: a Lua call cannot put a preview on screen that no drag asked for, nor leave one after the drag. The preview goes off by itself when the drag ends, when the window closes, when the monitor goes away and before a config reload.
+### Configuration
+
+The defaults are a 16 pixel band along the edges and 96 pixel corners. `configure(band, corner)` changes them.
+
+`preview` is accepted only while a drag is in a zone, and only for the monitor the pointer is on: a Lua call cannot put a preview on screen that no drag asked for, nor leave one after the drag. The preview goes off by itself when the drag ends, when the window closes, when the monitor goes away and before a config reload.
 
 ### Example
 
@@ -76,37 +85,27 @@ hl.on("hyprsnapedge.zone", function(window, monitor, name)
 end)
 ```
 
+Your config can be reloaded at any time: the events keep reaching `hl.on`.
+
+### From a shell or a panel
+
 A client of the event socket reads the same information without Lua:
 
 ```bash
 socat -u UNIX-CONNECT:"$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock" - | grep '^hyprsnapedge>>'
 ```
 
-A Lua config subscribes again after every reload: Hyprland builds a new Lua state each time, and the plugin keeps no reference to the old one.
+## Compatibility
 
-## Never takes Hyprland down
+A Hyprland plugin is built against one Hyprland's headers, so hyprsnapedge follows Hyprland's releases: each Hyprland minor release (0.57, ...) has a branch and its own builds.
 
-Every listener and every Lua function runs its body in a `try`/`catch` and returns normally. An input it does not understand gives no zone and no preview. It holds weak pointers only, and nothing of Lua across a config reload. A window that closes, a monitor that goes away or a reload in the middle of a drag ends the drag and hides the preview. Each guard in `src/plugin.cpp` is commented with the failure it prevents.
+hyprsnapedge checks, when it loads, that the Hyprland it runs in is the one it was built for (the same commit, or another release of the same `0.x` line) and that the libraries it was built with are the ones in use. When they differ it pauses: it registers nothing, shows a notification, and `hyprctl plugin list` says `Paused (<code>)`. If the plugin is paused after a Hyprland update, rebuild it (`hyprpm update`), and restart Hyprland if the old one is still running.
 
-The plugin makes no allocation, no I/O and no Lua call while the pointer moves inside one zone: it works only when the zone or the monitor changes.
+Currently built for Hyprland 0.57.
 
-## Which Hyprland it loads into
+## Contributing
 
-A Hyprland plugin is built against one Hyprland's headers. hyprsnapedge checks, when it loads, that the Hyprland it runs in is the one it was built for (the same commit, or another release of the same `0.x` line) and that the libraries it was built with are the ones in use. When they differ it pauses: it registers nothing, shows a notification, and `hyprctl plugin list` says `Paused (<code>)`. It is linked with `-z now`, so a function that its Hyprland no longer has fails the load, instead of killing Hyprland at the first call.
-
-If the plugin is paused after a Hyprland update, rebuild it (`hyprpm update`), and restart Hyprland if the old one is still running.
-
-## Layout
-
-- `src/plugin.cpp`: the listeners, the drag state, the Lua functions and the socket2 events.
-- `src/zone_band.hpp`: the zone names and the band test, plain integers and no Hyprland header.
-- `src/hyprland_identity.hpp`: the rule that decides whether the build fits the running Hyprland.
-- `tests/`: the identity rule and the band test, both `static_assert`s (building them checks them).
-
-```bash
-make BUILD=/some/dir          # the plugin
-make BUILD=/some/dir check    # the tests
-```
+Build, tests, internals and how releases are made: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## License
 

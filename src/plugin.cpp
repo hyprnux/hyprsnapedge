@@ -319,15 +319,42 @@ namespace {
         abortDrag();
     }
 
+    // True from the moment the config starts to be read again until the new Lua state has been told
+    // about the two events again (onReloaded).
+    bool g_eventsStale = false;
+
     // The config is about to be read again: Lua's state is going and a new one comes. Nothing of the
     // old one is held, but a drag in progress is forgotten (the next motion opens it again against
-    // the new Lua state) and a drop still waiting is cancelled.
+    // the new Lua state) and a drop still waiting is cancelled. The new state will not know the
+    // events (onReloaded).
     void onPreReload() {
         if (!g_active)
             return;
         ++g_generation;
+        g_eventsStale = true;
         g_pendingDrop.reset();
         abortDrag();
+    }
+
+    // The config has been read again, into the new Lua state (HL/event/EventBus.hpp:205, sent at the
+    // end of the reload). Hyprland tells its Lua side about a plugin's event once, when the plugin
+    // adds it (pluginEventAdded, HL/event/EventBus.hpp:213, sent by addEvent). Each reload builds a
+    // new Lua event handler that never asks the bus for the events that already exist: without this,
+    // hl.on("hyprsnapedge.zone", ...) is accepted in the new state and nothing ever reaches it. The
+    // same signal is sent again for each of the two events, which the new handler takes up. Only
+    // after a reload this plugin saw begin: a plugin loaded while the config is being read added
+    // its events into the new handler already, and must not add them twice.
+    void onReloaded() {
+        if (!g_active || !g_eventsStale)
+            return;
+        g_eventsStale = false;
+        const auto& bus = Event::bus(); // HL/event/EventBus.hpp:223
+        if (!bus)
+            return;
+        if (g_zoneEvent)
+            bus->m_events.pluginEventAdded.emit(g_zoneEvent);
+        if (g_dropEvent)
+            bus->m_events.pluginEventAdded.emit(g_dropEvent);
     }
 
     // A listener body in a try/catch with one log line, whatever it throws (Hyprland's own
@@ -522,11 +549,13 @@ namespace {
         const auto& controller = g_layoutManager->dragController();
         g_listeners.push_back(controller->m_events.motion.listen([] { guarded("motion", onMotion); }));
         g_listeners.push_back(controller->m_events.ended.listen([] { guarded("ended", onEnded); }));
-        // A monitor unplugged, a window closed, a reload: HL/event/EventBus.hpp:185-186, :100, :204.
+        // A monitor unplugged, a window closed, a reload begun and ended: HL/event/EventBus.hpp:185-186,
+        // :100, :204-205.
         g_listeners.push_back(bus->m_events.monitor.preRemoved.listen([](PHLMONITOR m) { guarded("monitor", [&] { onMonitorGone(m); }); }));
         g_listeners.push_back(bus->m_events.monitor.removed.listen([](PHLMONITOR m) { guarded("monitor", [&] { onMonitorGone(m); }); }));
         g_listeners.push_back(bus->m_events.window.close.listen([](PHLWINDOW w) { guarded("close", [&] { onWindowClose(w); }); }));
         g_listeners.push_back(bus->m_events.config.preReload.listen([] { guarded("reload", onPreReload); }));
+        g_listeners.push_back(bus->m_events.config.reloaded.listen([] { guarded("reloaded", onReloaded); }));
     }
 
     struct SPause {
@@ -561,9 +590,10 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
-    g_handle = handle;
-    g_logged = 0;
-    g_bands  = ZoneBand::DEFAULT_BANDS;
+    g_handle      = handle;
+    g_logged      = 0;
+    g_eventsStale = false;
+    g_bands       = ZoneBand::DEFAULT_BANDS;
 
     // Before anything is registered. A copy that does not fit pauses: it says why, returns
     // normally (never a throw), and stays loaded and inert until Hyprland unloads it.

@@ -1,0 +1,18 @@
+[repository]
+name = "hyprsnapedge"
+authors = ["Hyprnux"]
+description = "Names the snap zone a dragged window is over, so a shell can preview it"
+
+# Map a Hyprland release commit -> the hyprsnapedge release that builds against it.
+# hyprpm reads the user's running Hyprland commit, finds the matching pin, and
+# resets this repo to the paired commit before building. If no pin matches it
+# builds main HEAD, which follows the Hyprland release named in .hyprland-version.
+# A pin names a commit that already exists, so it is added by the commit that
+# follows the release commit it points to, never by that commit itself:
+#   ["<Hyprland release commit>", "<hyprsnapedge release commit>"], # hyprland X.Y.Z -> hyprsnapedge vA.B.C
+commit_pins = []
+
+[hyprsnapedge]
+description = "Snap zone of a dragged window"
+output = "build/hyprsnapedge.so"
+build = ["make"]

@@ -1,0 +1,84 @@
+name: Check Hyprland Updates
+
+# A new Hyprland release opens a compatibility PR on main, which follows the
+# release named in .hyprland-version (merging it releases a build against it).
+on:
+  schedule:
+    # Run daily at 06:00 UTC
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  check-update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check latest Hyprland release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_VERSION=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+            https://api.github.com/repos/hyprwm/Hyprland/releases/latest \
+            | jq -r '.tag_name // empty' | sed 's/^v//')
+
+          if [[ ! "$LATEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::warning::Could not read the latest Hyprland release ('${LATEST_VERSION}')"
+            echo "action=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Latest Hyprland version: ${LATEST_VERSION}"
+          echo "new_version=${LATEST_VERSION}" >> "$GITHUB_OUTPUT"
+
+          CURRENT_VERSION=$(tr -d '[:space:]' < .hyprland-version)
+          echo "current_version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$CURRENT_VERSION" == "$LATEST_VERSION" ]]; then
+            echo "Already up to date"
+            echo "action=none" >> "$GITHUB_OUTPUT"
+          else
+            echo "$LATEST_VERSION" > .hyprland-version
+            echo "action=bump" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the dependencies label
+        if: steps.check.outputs.action == 'bump'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh label create dependencies --repo "$GITHUB_REPOSITORY" --color 0366d6 --description "Dependency updates" --force
+
+      - name: Create Pull Request
+        if: steps.check.outputs.action == 'bump'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          # With GITHUB_TOKEN the pull request would start no CI run.
+          token: ${{ secrets.FORWARD_MERGE_TOKEN || secrets.GITHUB_TOKEN }}
+          base: main
+          commit-message: "build: update hyprland compatibility to v${{ steps.check.outputs.new_version }}"
+          title: "build: update hyprland compatibility to v${{ steps.check.outputs.new_version }}"
+          body: |
+            A new Hyprland release has been detected.
+
+            | Property | Value |
+            |----------|-------|
+            | Previous version | `${{ steps.check.outputs.current_version }}` |
+            | New version | `${{ steps.check.outputs.new_version }}` |
+            | Release | [v${{ steps.check.outputs.new_version }}](https://github.com/hyprwm/Hyprland/releases/tag/v${{ steps.check.outputs.new_version }}) |
+
+            Merging this PR into `main` will trigger a new release built against the updated Hyprland headers, and pin it for hyprpm.
+
+            > [!IMPORTANT]
+            > Merge it once Arch ships Hyprland v${{ steps.check.outputs.new_version }}: the release builds against Arch's package and refuses any other version.
+          branch: chore/hyprland-update-${{ steps.check.outputs.new_version }}
+          labels: dependencies

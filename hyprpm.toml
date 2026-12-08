@@ -10,7 +10,9 @@ description = "Names the snap zone a dragged window is over, so a shell can prev
 # hyprpm reads this file on main: a pin goes there, in a commit that follows the
 # release commit it points to, never in that commit itself:
 #   ["<Hyprland release commit>", "<hyprsnapedge release commit>"], # hyprland X.Y.Z -> hyprsnapedge vA.B.C
-commit_pins = []
+commit_pins = [
+  ["11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947", "faf6ece2aa54c0366d77677fbe8b106f1a696f73"], # hyprland 0.57.2 -> hyprsnapedge v0.1.1
+]
 
 [hyprsnapedge]
 description = "Snap zone of a dragged window"

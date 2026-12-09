@@ -25,7 +25,7 @@ hyprpm installs the release of the plugin made for your Hyprland when it has one
 
 ### Hyprnux package
 
-On Hyprnux, or on any Arch system that has the Hyprnux repository, the `hyprsnapedge` package is rebuilt with every Hyprland update:
+On Hyprnux, or on any Arch system that has the Hyprnux repository (added below), the `hyprsnapedge` package is rebuilt with every Hyprland update:
 
 ```bash
 sudo pacman -S hyprsnapedge
@@ -42,6 +42,40 @@ hl.plugin.load("/usr/lib/hyprsnapedge/hyprsnapedge.so")
 Grab `hyprsnapedge.so` from [Releases](https://github.com/hyprnux/hyprsnapedge/releases/latest). Each release was built for one Hyprland release; its notes say which. Load it with `hyprctl plugin load /path/to/hyprsnapedge.so`, or from your config with `hl.plugin.load("/path/to/hyprsnapedge.so")`.
 
 To build it yourself, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Add the Hyprnux repository
+
+Hyprnux has its own pacman repository, named `hyprnux-testing`. It is signed, so pacman can check every package. You add it once per machine, in three steps:
+
+1. **Show the key and check the fingerprint.** Get the repository key and look at it:
+
+   ```bash
+   curl -fsSLO https://www.hyprnux.org/hyprnux.gpg
+   gpg --show-keys hyprnux.gpg
+   ```
+
+   `pub` is the first line of the key's description; the line under it must read:
+
+   ```text
+   BF3FA18AE63F226028A83A2E3DA59F85B9821E2C
+   ```
+
+   That line is the key's fingerprint, its identifier. If yours is different, stop.
+
+2. **Trust the key.** Tell pacman to trust it:
+
+   ```bash wrap
+   sudo pacman-key --add hyprnux.gpg
+   sudo pacman-key --lsign-key BF3FA18AE63F226028A83A2E3DA59F85B9821E2C
+   ```
+
+3. **Add the repository to `pacman.conf`.** Add this to `/etc/pacman.conf`, above the line `[core]`. Hyprnux's own packages are found first, because pacman takes a package from the first repository that has it.
+
+   ```ini
+   [hyprnux-testing]
+   SigLevel = Required DatabaseRequired
+   Server = https://repo.hyprnux.org/$repo/os/$arch
+   ```
 
 ## Usage
 
